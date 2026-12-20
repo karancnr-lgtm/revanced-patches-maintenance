@@ -5,9 +5,11 @@ on:
   push:
     branches:
       - main
+      - "fix/**"
     paths:
       - ".github/workflows/build-patches.yml"
       - "README.md"
+      - "fixes/**"
   schedule:
     - cron: "23 4 * * 1"
 
@@ -18,7 +20,7 @@ permissions:
 
 jobs:
   build:
-    name: Build official dev patches
+    name: Build patched ReVanced dev bundle
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -31,6 +33,12 @@ jobs:
           git clone --depth 1 --branch dev \
             https://gitlab.com/ReVanced/revanced-patches.git upstream
           git -C upstream log -1 --format="Upstream commit: %H%nCommit date: %cI%nSubject: %s" | tee upstream-commit.txt
+
+      - name: Apply one-minute playback fix
+        run: |
+          python3 fixes/apply-one-minute-playback.py upstream
+          git -C upstream diff --check
+          git -C upstream diff --stat | tee playback-fix-diff.txt
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -52,9 +60,10 @@ jobs:
       - name: Upload patch bundle and build metadata
         uses: actions/upload-artifact@v4
         with:
-          name: revanced-patches
+          name: revanced-patches-one-minute-fix
           path: |
             upstream/patches/build/libs/*
             upstream-commit.txt
+            playback-fix-diff.txt
           if-no-files-found: error
           retention-days: 14
