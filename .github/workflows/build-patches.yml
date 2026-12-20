@@ -1,0 +1,60 @@
+name: Build ReVanced Patches
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/build-patches.yml"
+      - "README.md"
+  schedule:
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+  actions: read
+  packages: read
+
+jobs:
+  build:
+    name: Build official dev patches
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout maintenance configuration
+        uses: actions/checkout@v4
+
+      - name: Fetch official ReVanced Patches dev source
+        run: |
+          git clone --depth 1 --branch dev \
+            https://gitlab.com/ReVanced/revanced-patches.git upstream
+          git -C upstream log -1 --format="Upstream commit: %H%nCommit date: %cI%nSubject: %s" | tee upstream-commit.txt
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: upstream/**/*.gradle*
+
+      - name: Build Android patches
+        working-directory: upstream
+        env:
+          ORG_GRADLE_PROJECT_githubPackagesUsername: ${{ github.actor }}
+          ORG_GRADLE_PROJECT_githubPackagesPassword: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :patches:buildAndroid --no-daemon
+
+      - name: Upload patch bundle and build metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: revanced-patches
+          path: |
+            upstream/patches/build/libs/*
+            upstream-commit.txt
+          if-no-files-found: error
+          retention-days: 14
