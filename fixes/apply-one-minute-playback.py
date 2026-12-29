@@ -204,4 +204,210 @@ replace_once(
 )
 
 
-print("Applied verified source-aligned changes: IPv4-preferred player routing, visionOS default, Android Kids fallback, expanded refusal fields, and HTTP error diagnostics. Visitor-ID refresh is intentionally not added until its endpoint and response contract are verified.")
+
+replace_once(
+    "extensions/shared/library/src/main/java/app/revanced/extension/shared/spoof/requests/PlayerRoutes.java",
+    "static String createInnertubeBody(ClientType clientType, String videoId) {",
+    "static String createInnertubeBody(ClientType clientType, String videoId, String visitorId) {",
+)
+replace_once(
+    "extensions/shared/library/src/main/java/app/revanced/extension/shared/spoof/requests/PlayerRoutes.java",
+    '            client.put("clientVersion", clientType.clientVersion);',
+    '            client.put("clientVersion", clientType.clientVersion);\n            if (visitorId != null && !visitorId.isEmpty()) client.put("visitorData", visitorId);',
+)
+replace_once(
+    "extensions/shared/library/src/main/java/app/revanced/extension/shared/spoof/requests/StreamingDataRequest.java",
+    "    private static volatile ClientType lastSpoofedClientType;",
+    """    private static volatile ClientType lastSpoofedClientType;
+    private static final ThreadLocal<Boolean> visitorIdRefreshRequested =
+            ThreadLocal.withInitial(() -> false);""",
+)
+replace_once(
+    "extensions/shared/library/src/main/java/app/revanced/extension/shared/spoof/requests/StreamingDataRequest.java",
+    "            String innerTubeBody = PlayerRoutes.createInnertubeBody(clientType, videoId);",
+    """            String visitorId = VisitorIdRequester.getVisitorId(clientType);
+            if (visitorId != null) connection.setRequestProperty("X-Goog-Visitor-Id", visitorId);
+            String innerTubeBody = PlayerRoutes.createInnertubeBody(clientType, videoId, visitorId);""",
+)
+replace_once(
+    "extensions/shared/library/src/main/java/app/revanced/extension/shared/spoof/requests/StreamingDataRequest.java",
+    """            var playabilityStatus = playerResponse.getPlayabilityStatus();""",
+    """            if (clientType == ClientType.VISIONOS && playerResponse.hasStreamingData()) {
+                for (var format : playerResponse.getStreamingData().getAdaptiveFormatsList()) {
+                    String streamUrl = format.getUrl();
+                    if (streamUrl != null && streamUrl.matches("(?i).*[?&]pcm2=yes(?:&.*)?$")) {
+                        Logger.printInfo(() -> "VisionOS visitor ID requires attestation; refreshing visitor ID");
+                        VisitorIdRequester.discardVisitorId(clientType);
+                        visitorIdRefreshRequested.set(true);
+                        return null;
+                    }
+                }
+            }
+
+            var playabilityStatus = playerResponse.getPlayabilityStatus();""",
+)
+replace_once(
+    "extensions/shared/library/src/main/java/app/revanced/extension/shared/spoof/requests/StreamingDataRequest.java",
+    """        HttpURLConnection connection = send(clientType, videoId, playerHeaders, showErrorToast);
+        if (connection == null) {
+            // Network error or the client needs a login. Says nothing about the client itself,
+            // so this does not count towards the cooldown.
+            Logger.printInfo(() -> "Spoof client skipped (no response): " + clientType);
+            return null;
+        }
+
+        byte[] playerResponseBuffer = buildPlayerResponseBuffer(clientType, connection);
+        if (playerResponseBuffer == null) {
+            clientCooldown.recordFailure(clientType, System.currentTimeMillis());
+            Logger.printInfo(() -> "Spoof client rejected: " + clientType);
+            return null;
+        }
+
+        clientCooldown.recordSuccess(clientType);
+        lastSpoofedClientType = clientType;
+        Logger.printInfo(() -> "Spoof client used: " + clientType
+                + " multiAudio: " + clientType.supportsMultiAudioTracks);
+        return playerResponseBuffer;""",
+    """        for (int attempt = 0; attempt < 3; attempt++) {
+            visitorIdRefreshRequested.set(false);
+            HttpURLConnection connection = send(clientType, videoId, playerHeaders, showErrorToast);
+            if (connection == null) {
+                Logger.printInfo(() -> "Spoof client skipped (no response): " + clientType);
+                return null;
+            }
+
+            byte[] playerResponseBuffer = buildPlayerResponseBuffer(clientType, connection);
+            if (playerResponseBuffer != null) {
+                clientCooldown.recordSuccess(clientType);
+                lastSpoofedClientType = clientType;
+                Logger.printInfo(() -> "Spoof client used: " + clientType
+                        + " multiAudio: " + clientType.supportsMultiAudioTracks);
+                return playerResponseBuffer;
+            }
+
+            if (!Boolean.TRUE.equals(visitorIdRefreshRequested.get())) {
+                clientCooldown.recordFailure(clientType, System.currentTimeMillis());
+                Logger.printInfo(() -> "Spoof client rejected: " + clientType);
+                return null;
+            }
+            Logger.printInfo(() -> "Retrying " + clientType + " with a fresh visitor ID, attempt " + (attempt + 2));
+        }
+        clientCooldown.recordFailure(clientType, System.currentTimeMillis());
+        return null;""",
+)
+visitor_file = root / "extensions/shared/library/src/main/java/app/revanced/extension/shared/spoof/requests/VisitorIdRequester.java"
+if visitor_file.exists():
+    raise SystemExit(f"Refusing to overwrite {visitor_file}")
+visitor_file.write_text("""package app.revanced.extension.shared.spoof.requests;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.EnumMap;
+import java.util.Map;
+
+import app.revanced.extension.shared.Logger;
+import app.revanced.extension.shared.requests.Requester;
+import app.revanced.extension.shared.requests.Route;
+import app.revanced.extension.shared.spoof.ClientType;
+
+/**
+ * Fetches and caches a distinct YouTube visitor ID for each spoof client.
+ * A visitor ID rejected by the visionOS attestation experiment is discarded
+ * and fetched again before the player response is retried.
+ */
+final class VisitorIdRequester {
+    private static final String API_URL = "https://youtubei.googleapis.com/youtubei/v1/";
+    private static final Route.CompiledRoute VISITOR_ID_ROUTE = new Route(
+            Route.Method.POST,
+            "visitor_id?prettyPrint=false&fields=responseContext.visitorData"
+    ).compile();
+    private static final Map<ClientType, String> CACHE = new EnumMap<>(ClientType.class);
+
+    private VisitorIdRequester() {}
+
+    static String getVisitorId(ClientType clientType) {
+        synchronized (CACHE) {
+            String cached = CACHE.get(clientType);
+            if (cached != null && !cached.isEmpty()) return cached;
+        }
+        String fetched = fetch(clientType);
+        if (fetched != null && !fetched.isEmpty()) {
+            synchronized (CACHE) {
+                CACHE.put(clientType, fetched);
+            }
+            return fetched;
+        }
+        return null;
+    }
+
+    static void discardVisitorId(ClientType clientType) {
+        synchronized (CACHE) {
+            CACHE.remove(clientType);
+        }
+    }
+
+    private static String fetch(ClientType clientType) {
+        HttpURLConnection connection = null;
+        try {
+            connection = Requester.getConnectionFromCompiledRoute(API_URL, VISITOR_ID_ROUTE);
+            connection.setRequestProperty("Content-Type", "application/json");
+            connection.setRequestProperty("User-Agent", clientType.userAgent);
+            connection.setRequestProperty("X-YouTube-Client-Name", clientType.clientName);
+            connection.setRequestProperty("X-YouTube-Client-Version", clientType.clientVersion);
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(5000);
+            connection.setDoOutput(true);
+
+            JSONObject client = new JSONObject();
+            client.put("clientName", clientType.clientName);
+            client.put("clientVersion", clientType.clientVersion);
+            client.put("deviceMake", clientType.deviceMake);
+            client.put("deviceModel", clientType.deviceModel);
+            client.put("osName", clientType.osName);
+            client.put("osVersion", clientType.osVersion);
+            if (clientType.androidSdkVersion != null) {
+                client.put("androidSdkVersion", clientType.androidSdkVersion);
+            }
+            client.put("hl", "en");
+            client.put("gl", "US");
+
+            JSONObject context = new JSONObject();
+            context.put("client", client);
+            context.put("request", new JSONObject().put("useSsl", true));
+            context.put("user", new JSONObject().put("lockedSafetyMode", false));
+            byte[] body = new JSONObject().put("context", context).toString()
+                    .getBytes(StandardCharsets.UTF_8);
+            connection.setFixedLengthStreamingMode(body.length);
+            connection.getOutputStream().write(body);
+
+            if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) {
+                Logger.printDebug(() -> "Visitor ID request rejected for " + clientType);
+                return null;
+            }
+
+            try (InputStream input = connection.getInputStream();
+                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[4096];
+                int count;
+                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                JSONObject response = new JSONObject(output.toString(StandardCharsets.UTF_8.name()));
+                return response.getJSONObject("responseContext").optString("visitorData", null);
+            }
+        } catch (IOException | JSONException | RuntimeException error) {
+            Logger.printDebug(() -> "Could not fetch visitor ID for " + clientType + ": " + error.getMessage());
+            return null;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+}
+""", encoding="utf-8")
+
+print("Applied visitor-ID retrieval, per-client caching, visionOS pcm2 detection, and up to three fresh-ID retries.")
+
+print("Applied source-aligned playback changes plus per-client visitor-ID retrieval and visionOS attestation-triggered refresh/retry.")
