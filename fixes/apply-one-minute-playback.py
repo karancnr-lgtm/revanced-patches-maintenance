@@ -290,7 +290,8 @@ replace_once(
                 Logger.printInfo(() -> "Spoof client rejected: " + clientType);
                 return null;
             }
-            Logger.printInfo(() -> "Retrying " + clientType + " with a fresh visitor ID, attempt " + (attempt + 2));
+            final int retryNumber = attempt + 2;
+            Logger.printInfo(() -> "Retrying " + clientType + " with a fresh visitor ID, attempt " + retryNumber);
         }
         clientCooldown.recordFailure(clientType, System.currentTimeMillis());
         return null;""",
@@ -306,6 +307,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.EnumMap;
 import java.util.Map;
