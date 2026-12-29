@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply the one-minute playback fix to a ReVanced Patches checkout."""
+"""Apply conservative playback diagnostics to a ReVanced Patches checkout."""
 from pathlib import Path
 import sys
 
@@ -14,14 +14,14 @@ def replace_once(relative_path, old, new):
     source = path.read_text(encoding="utf-8")
     count = source.count(old)
     if count != 1:
-        raise SystemExit(f"Expected one anchor in {relative_path}; found {count}; anchor={old[:160]!r}")
+        raise SystemExit(
+            f"Expected one anchor in {relative_path}; found {count}; "
+            f"anchor={old[:160]!r}"
+        )
     path.write_text(source.replace(old, new, 1), encoding="utf-8")
 
-replace_once(
-    "extensions/shared/library/src/main/java/app/revanced/extension/shared/spoof/SpoofVideoStreamsPatch.java",
-    "private static volatile ClientType preferredClient = ClientType.ANDROID_REEL_NO_AUTH;",
-    "private static volatile ClientType preferredClient = ClientType.ANDROID_REEL_NO_AUTH;",
-)
+# Preserve the upstream default client and fallback list. Only expose the
+# playability status in the response and improve HTTP failure diagnostics.
 replace_once(
     "extensions/shared/library/src/main/java/app/revanced/extension/shared/spoof/requests/PlayerRoutes.java",
     '"?fields=streamingData"',
@@ -56,27 +56,6 @@ replace_once(
             handleConnectionError("Playback error (App is outdated?) " + clientType + ": "
                             + responseCode + " response: " + connection.getResponseMessage(),
                     null, showErrorToasts);""",
-)
-replace_once(
-    "extensions/youtube/src/main/java/app/revanced/extension/youtube/patches/spoof/SpoofVideoStreamsPatch.java",
-    "import static app.revanced.extension.shared.spoof.ClientType.ANDROID_CREATOR;",
-    "import static app.revanced.extension.shared.spoof.ClientType.ANDROID_CREATOR;\nimport static app.revanced.extension.shared.spoof.ClientType.ANDROID_KIDS;",
-)
-replace_once(
-    "extensions/youtube/src/main/java/app/revanced/extension/youtube/patches/spoof/SpoofVideoStreamsPatch.java",
-    """                ANDROID_CREATOR,
-                ANDROID_VR_1_43_32,
-                VISIONOS
-""",
-    """                ANDROID_CREATOR,
-                ANDROID_VR_1_43_32,
-                VISIONOS
-""",
-)
-replace_once(
-    "extensions/youtube/src/main/java/app/revanced/extension/youtube/settings/Settings.java",
-    'new EnumSetting<>("revanced_spoof_video_streams_client_type", ClientType.ANDROID_REEL_NO_AUTH, true, parent(SPOOF_VIDEO_STREAMS))',
-    'new EnumSetting<>("revanced_spoof_video_streams_client_type", ClientType.ANDROID_REEL_NO_AUTH, true, parent(SPOOF_VIDEO_STREAMS))',
 )
 
 factory = root / "extensions/shared/library/src/main/java/app/revanced/extension/shared/spoof/requests/Ipv4PreferredSSLSocketFactory.java"
@@ -135,7 +114,6 @@ final class Ipv4PreferredSSLSocketFactory extends SSLSocketFactory {
                 if (local != null) raw.bind(new InetSocketAddress(local, localPort));
                 raw.connect(new InetSocketAddress(address, port), CONNECT_TIMEOUT_MILLISECONDS);
                 SSLSocket ssl = (SSLSocket) delegate.createSocket(raw, host, port, true);
-                // Handshake here so a failed IPv4 route can fall back to IPv6.
                 ssl.startHandshake();
                 return ssl;
             } catch (IOException | RuntimeException error) {
@@ -150,11 +128,4 @@ final class Ipv4PreferredSSLSocketFactory extends SSLSocketFactory {
 }
 """, encoding="utf-8")
 
-
-Version/26.0 Safari/605.1.15"',
-)
-
-
-
-
-print("Applied conservative playback diagnostics; restored the upstream default spoof client and removed unsupported client fallbacks and speculative visitor-ID retries.")
+print("Applied conservative playback diagnostics; retained upstream client defaults and removed speculative visitor-ID and Android Kids fallback code.")
