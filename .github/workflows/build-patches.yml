@@ -34,6 +34,12 @@ jobs:
             https://gitlab.com/ReVanced/revanced-patches.git upstream
           git -C upstream log -1 --format="Upstream commit: %H%nCommit date: %cI%nSubject: %s" | tee upstream-commit.txt
 
+      - name: Capture exact upstream request source
+        run: |
+          echo '===== StreamingDataRequest.java ====='
+          sed -n '1,320p' upstream/extensions/shared/library/src/main/java/app/revanced/extension/shared/spoof/requests/StreamingDataRequest.java
+          echo '===== PlayerRoutes.java ====='
+          sed -n '1,260p' upstream/extensions/shared/library/src/main/java/app/revanced/extension/shared/spoof/requests/PlayerRoutes.java
       - name: Apply one-minute playback fix
         run: |
           python3 fixes/apply-one-minute-playback.py upstream
