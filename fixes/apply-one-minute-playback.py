@@ -14,7 +14,7 @@ def replace_once(relative_path, old, new):
     source = path.read_text(encoding="utf-8")
     count = source.count(old)
     if count != 1:
-        raise SystemExit(f"Expected one anchor in {relative_path}; found {count}")
+        raise SystemExit(f"Expected one anchor in {relative_path}; found {count}; anchor={old[:160]!r}")
     path.write_text(source.replace(old, new, 1), encoding="utf-8")
 
 replace_once(
