@@ -199,7 +199,7 @@ replace_once(
 )
 replace_once(
     "extensions/shared/library/src/main/java/app/revanced/extension/shared/spoof/ClientType.java",
-    '"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15) AppleWebKit/605.1.15) Version/18.0 Safari/605.1.15"',
+    '"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"',
     '"Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"',
 )
 
@@ -357,8 +357,9 @@ final class VisitorIdRequester {
             byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
             connection.setFixedLengthStreamingMode(bytes.length);
             connection.getOutputStream().write(bytes);
-            if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) {
-                Logger.printDebug(() -> "Visitor ID request failed for " + client + ": HTTP " + connectionStatus(connection));
+            int responseCode = connection.getResponseCode();
+            if (responseCode != HttpURLConnection.HTTP_OK) {
+                Logger.printDebug(() -> "Visitor ID request failed for " + client + ": HTTP " + responseCode);
                 return null;
             }
             JSONObject response = new JSONObject(app.revanced.extension.shared.requests.Requester.parseString(connection));
@@ -371,9 +372,6 @@ final class VisitorIdRequester {
         }
     }
 
-    private static int connectionStatus(HttpURLConnection connection) {
-        try { return connection.getResponseCode(); } catch (IOException ignored) { return -1; }
-    }
 }
 """, encoding="utf-8")
 
