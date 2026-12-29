@@ -285,16 +285,16 @@ replace_once(
 )
 replace_once(
     "extensions/shared/library/src/main/java/app/revanced/extension/shared/spoof/requests/StreamingDataRequest.java",
-    """            HttpURLConnection connection = send(clientType, videoId, playerHeaders, showErrorToast);
+    """            HttpURLConnection connection = send(clientType, videoId, playerHeaders, showErrorToasts);
             if (connection != null) {
                 byte[] playerResponseBuffer = buildPlayerResponseBuffer(clientType, connection);
                 if (playerResponseBuffer != null) {""",
     """            newVisitorIdOnThread.set(false);
-            HttpURLConnection connection = send(clientType, videoId, playerHeaders, showErrorToast);
+            HttpURLConnection connection = send(clientType, videoId, playerHeaders, showErrorToasts);
             byte[] playerResponseBuffer = connection == null ? null : buildPlayerResponseBuffer(clientType, connection);
             for (int attempt = 1; attempt < VISITOR_ID_ATTEMPTS && Boolean.TRUE.equals(newVisitorIdOnThread.get()); attempt++) {
                 newVisitorIdOnThread.set(false);
-                connection = send(clientType, videoId, playerHeaders, showErrorToast);
+                connection = send(clientType, videoId, playerHeaders, showErrorToasts);
                 playerResponseBuffer = connection == null ? null : buildPlayerResponseBuffer(clientType, connection);
             }
             newVisitorIdOnThread.set(false);
